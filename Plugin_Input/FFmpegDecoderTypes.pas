@@ -57,6 +57,7 @@ type
     SampleFormat     : Integer; // FFmpeg sample format値
     SampleFormatName : string;  // FFmpeg sample format名
     DurationSec      : Double;  // 音声streamの推定長さ
+    StartOffsetSec   : Double;  // 映像先頭に対する音声先頭の時間差
     OpenError        : string;  // 音声open時の直近エラー
   end;
 
@@ -66,6 +67,8 @@ type
     DurationSec     : Double;     // 映像streamの推定長さ
     FpsText         : string;     // 表示用fps文字列
     Fps             : Double;     // 計算用fps
+    FpsNumerator    : Integer;    // フレームレートの分子
+    FpsDenominator  : Integer;    // フレームレートの分母
     PixelFormat     : Integer;    // FFmpeg pixel format値
     PixelFormatName : string;     // FFmpeg pixel format名
     HasAlpha        : Boolean;    // alpha channelを含むpixel formatか

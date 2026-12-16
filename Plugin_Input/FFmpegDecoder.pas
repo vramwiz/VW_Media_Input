@@ -680,6 +680,9 @@ begin
       Info.HasAlpha := PixelFormatHasAlpha(Info.PixelFormatName);
       Info.FpsText := RationalToText(Stream.avg_frame_rate);
       Info.Fps := RationalToDouble(Stream.avg_frame_rate);
+      Info.FpsNumerator := Stream.avg_frame_rate.num;
+      Info.FpsDenominator := Stream.avg_frame_rate.den;
+      ReadMpegTsTiming(FormatContext, Stream, Info);
 {$IFDEF DEBUG}
       if DECODE_TRACE_ENABLED then
       begin
@@ -841,7 +844,7 @@ begin
 
   try
     TargetTs := StreamTimestampFromMs(Stream, PositionMs);
-    Ret := TFFmpegApi.av_seek_frame(FormatContext, FStreamIndex, TargetTs, AVSEEK_FLAG_BACKWARD);
+    Ret := SeekVideoTimestamp(FormatContext, Stream, TargetTs);
     if Ret < 0 then
     begin
       ErrorMessage := TFFmpegApi.ErrorText(Ret);
@@ -1137,6 +1140,9 @@ begin
       Info.HasAlpha := PixelFormatHasAlpha(Info.PixelFormatName);
       Info.FpsText := RationalToText(Stream.avg_frame_rate);
       Info.Fps := RationalToDouble(Stream.avg_frame_rate);
+      Info.FpsNumerator := Stream.avg_frame_rate.num;
+      Info.FpsDenominator := Stream.avg_frame_rate.den;
+      ReadMpegTsTiming(FormatContext, Stream, Info);
       if (Info.Width <= 0) or (Info.Height <= 0) then
       begin
         ErrorMessage := 'Video stream was found, but size could not be read.';

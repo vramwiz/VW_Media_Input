@@ -18,6 +18,7 @@ type
     FFormat         : WAVEFORMATEX;    // AviUtl2へ返すPCM形式
     FPcm            : TBytes;          // デコード済みPCMキャッシュ
     FSampleCount    : Integer;         // 音声全体の想定サンプル数
+    FStartOffset    : Integer;         // 映像先頭に対する音声先頭のサンプル位置
     FDecodedSamples : Integer;         // PCMキャッシュへデコード済みのサンプル数
     FDecodeFinished : Boolean;         // FFmpeg側の音声読み取りが終端に達したか
     FLastError      : string;          // 直近の音声読み取りエラー
@@ -106,6 +107,7 @@ function TPluginAudioInputReader.Open(const FileName: string;
 var
   AudioInfo        : TVideoInfo; // 音声読み取り用デコーダで取得した動画情報
   AudioDurationSec : Double;     // サンプル数計算に使う音声長
+  SourceSamples    : Int64;      // 開始位置を補正する前の音声サンプル数
 begin
   Result := False;
   ErrorMessage := '';
@@ -138,8 +140,13 @@ begin
   AudioDurationSec := VideoInfo.Audio.DurationSec;
   if AudioDurationSec <= 0 then
     AudioDurationSec := VideoInfo.DurationSec;
+  FStartOffset := Round(EnsureRange(VideoInfo.Audio.StartOffsetSec * FFormat.nSamplesPerSec,
+    Double(-High(Integer)), Double(High(Integer))));
   if AudioDurationSec > 0 then
-    FSampleCount := Max(1, Ceil(AudioDurationSec * FFormat.nSamplesPerSec));
+  begin
+    SourceSamples := Ceil(Min(AudioDurationSec * FFormat.nSamplesPerSec, Double(High(Integer))));
+    FSampleCount := EnsureRange(SourceSamples + FStartOffset, Int64(0), Int64(High(Integer)));
+  end;
 
   Result := FSampleCount > 0;
 end;
@@ -147,10 +154,13 @@ end;
 // 指定範囲のPCMサンプルをAviUtl2のバッファへコピーする。
 function TPluginAudioInputReader.ReadAudio(Start, SampleLength: Integer; Buffer: Pointer): Integer;
 var
-  AvailableSamples : Integer; // 要求開始位置から残っているサンプル数
-  SamplesToCopy    : Integer; // 実際にコピーするサンプル数
-  SourceOffset     : Integer; // PCMキャッシュ内のコピー開始バイト位置
-  BytesToCopy      : Integer; // 実際にコピーするバイト数
+  AvailableSamples : Integer;   // 要求開始位置から残っているサンプル数
+  SamplesToCopy    : Integer;   // 実際にコピーするサンプル数
+  SilentSamples    : Integer;   // 音声開始より前の要求範囲を埋めるサンプル数
+  SourceStart      : Integer;   // PCMキャッシュ内の読み取り開始サンプル
+  TargetSamples    : Integer;   // PCMキャッシュへデコードするサンプル数
+  SourceOffset     : NativeInt; // PCMキャッシュ内のコピー開始バイト位置
+  BytesToCopy      : NativeInt; // 実際にコピーするバイト数
 {$IFDEF DEBUG}
   Stopwatch        : TStopwatch; // 音声要求全体の所要時間
   RequestedStart   : Integer;    // AviUtl2から渡された元の開始サンプル位置
@@ -177,12 +187,23 @@ begin
 
   AvailableSamples := FSampleCount - Start;
   SamplesToCopy := Min(SampleLength, AvailableSamples);
+  SilentSamples := 0;
+  if FStartOffset > Start then
+    SilentSamples := Min(SamplesToCopy, FStartOffset - Start);
+
+  FillChar(Buffer^, NativeInt(SampleLength) * FFormat.nBlockAlign, 0);
+  if SilentSamples = SamplesToCopy then
+    Exit(SilentSamples);
+
+  Dec(SamplesToCopy, SilentSamples);
+  SourceStart := Start + SilentSamples - FStartOffset;
+  TargetSamples := SourceStart + SamplesToCopy;
 {$IFDEF DEBUG}
-  NeededDecode := (not FDecodeFinished) and (FDecodedSamples < Start + SamplesToCopy);
+  NeededDecode := (not FDecodeFinished) and (FDecodedSamples < TargetSamples);
 {$ENDIF}
-  if (not FDecodeFinished) and (FDecodedSamples < Start + SamplesToCopy) then
+  if (not FDecodeFinished) and (FDecodedSamples < TargetSamples) then
   begin
-    if not FDecoder.DecodeAudioPcm16Stereo48kUntil(Start + SamplesToCopy, FPcm,
+    if not FDecoder.DecodeAudioPcm16Stereo48kUntil(TargetSamples, FPcm,
       FDecodedSamples, FDecodeFinished, FLastError) then
     begin
 {$IFDEF DEBUG}
@@ -198,21 +219,21 @@ begin
 {$ENDIF}
       Exit;
     end;
-    if FDecodeFinished and (FDecodedSamples < FSampleCount) then
-      FSampleCount := FDecodedSamples;
+    if FDecodeFinished and (Int64(FDecodedSamples) + FStartOffset < FSampleCount) then
+      FSampleCount := Max(Int64(0), Int64(FDecodedSamples) + FStartOffset);
   end;
 
-  FillChar(Buffer^, SampleLength * FFormat.nBlockAlign, 0);
-  if Start >= FDecodedSamples then
-    Exit;
+  if SourceStart >= FDecodedSamples then
+    Exit(SilentSamples);
 
-  SamplesToCopy := Min(SamplesToCopy, FDecodedSamples - Start);
-  SourceOffset := Start * FFormat.nBlockAlign;
-  BytesToCopy := SamplesToCopy * FFormat.nBlockAlign;
+  SamplesToCopy := Min(SamplesToCopy, FDecodedSamples - SourceStart);
+  SourceOffset := NativeInt(SourceStart) * FFormat.nBlockAlign;
+  BytesToCopy := NativeInt(SamplesToCopy) * FFormat.nBlockAlign;
   if BytesToCopy > 0 then
-    Move(FPcm[SourceOffset], Buffer^, BytesToCopy);
+    Move(FPcm[SourceOffset], PByte(NativeUInt(Buffer) +
+      NativeUInt(SilentSamples) * FFormat.nBlockAlign)^, BytesToCopy);
 
-  Result := SamplesToCopy;
+  Result := SamplesToCopy + SilentSamples;
 {$IFDEF DEBUG}
   if DECODE_TRACE_ENABLED then
   begin

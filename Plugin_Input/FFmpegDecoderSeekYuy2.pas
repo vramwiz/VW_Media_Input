@@ -308,7 +308,7 @@ begin
     if DECODE_TRACE_ENABLED then
       SeekStopwatch := TStopwatch.StartNew;
 {$ENDIF}
-    Ret := TFFmpegApi.av_seek_frame(FormatContext, Context.StreamIndex, TargetTs, AVSEEK_FLAG_BACKWARD);
+    Ret := SeekVideoTimestamp(FormatContext, Stream, TargetTs);
 {$IFDEF DEBUG}
     if DECODE_TRACE_ENABLED then
     begin

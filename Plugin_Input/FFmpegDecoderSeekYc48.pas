@@ -119,7 +119,7 @@ begin
     MaxPostSeekPacketTs := AV_NOPTS_VALUE;
     QsvTimestampTolerance := QsvSeekTimestampTolerance(Stream);
     DiscardedQsvFrameCount := 0;
-    Ret := TFFmpegApi.av_seek_frame(FormatContext, Context.StreamIndex, TargetTs, AVSEEK_FLAG_BACKWARD);
+    Ret := SeekVideoTimestamp(FormatContext, Stream, TargetTs);
     if Ret < 0 then
     begin
       ErrorMessage := TFFmpegApi.ErrorText(Ret);

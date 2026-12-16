@@ -29,8 +29,11 @@ uses
   FFmpegStreamInfo in 'Plugin_Input\FFmpegStreamInfo.pas',
   FFmpegDecoder in 'Plugin_Input\FFmpegDecoder.pas',
   PersistentFrameCache in 'Plugin_Input\PersistentFrameCache.pas',
+  MtsRecording in 'Plugin_Input\MtsRecording.pas',
   PluginAudioInputReader in 'Plugin_Input\PluginAudioInputReader.pas',
   PluginInputSettings in 'Plugin_Input\PluginInputSettings.pas';
+
+{$R *.res}
 
 //------------------------------------------------------------------------------
 // ファイルを開く
@@ -85,11 +88,11 @@ end;
 //------------------------------------------------------------------------------
 const
   MEDIA_FILE_FILTER_WITH_WAV =
-    'Media files (*.mp4;*.mov;*.mkv;*.avi;*.wmv;*.asf;*.webm;*.mpg;*.mpeg;*.m2ts;*.ts;*.m4v;*.mp3;*.wav;*.m4a;*.aac;*.wma;*.flac;*.ogg;*.opus)'#0 +
-    '*.mp4;*.mov;*.mkv;*.avi;*.wmv;*.asf;*.webm;*.mpg;*.mpeg;*.m2ts;*.ts;*.m4v;*.mp3;*.wav;*.m4a;*.aac;*.wma;*.flac;*.ogg;*.opus'#0;
+    'Media files (*.mp4;*.mov;*.mkv;*.avi;*.wmv;*.asf;*.webm;*.mpg;*.mpeg;*.mts;*.m2ts;*.ts;*.m4v;*.mp3;*.wav;*.m4a;*.aac;*.wma;*.flac;*.ogg;*.opus)'#0 +
+    '*.mp4;*.mov;*.mkv;*.avi;*.wmv;*.asf;*.webm;*.mpg;*.mpeg;*.mts;*.m2ts;*.ts;*.m4v;*.mp3;*.wav;*.m4a;*.aac;*.wma;*.flac;*.ogg;*.opus'#0;
   MEDIA_FILE_FILTER_WITHOUT_WAV =
-    'Media files (*.mp4;*.mov;*.mkv;*.avi;*.wmv;*.asf;*.webm;*.mpg;*.mpeg;*.m2ts;*.ts;*.m4v;*.mp3;*.m4a;*.aac;*.wma;*.flac;*.ogg;*.opus)'#0 +
-    '*.mp4;*.mov;*.mkv;*.avi;*.wmv;*.asf;*.webm;*.mpg;*.mpeg;*.m2ts;*.ts;*.m4v;*.mp3;*.m4a;*.aac;*.wma;*.flac;*.ogg;*.opus'#0;
+    'Media files (*.mp4;*.mov;*.mkv;*.avi;*.wmv;*.asf;*.webm;*.mpg;*.mpeg;*.mts;*.m2ts;*.ts;*.m4v;*.mp3;*.m4a;*.aac;*.wma;*.flac;*.ogg;*.opus)'#0 +
+    '*.mp4;*.mov;*.mkv;*.avi;*.wmv;*.asf;*.webm;*.mpg;*.mpeg;*.mts;*.m2ts;*.ts;*.m4v;*.mp3;*.m4a;*.aac;*.wma;*.flac;*.ogg;*.opus'#0;
 
   // wav は AviUtl2 標準入力で扱える可能性が高い。
   // FFmpeg 経由で読ませたい場合は WITH_WAV、標準入力へ任せたい場合は WITHOUT_WAV に切り替える。

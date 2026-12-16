@@ -10,6 +10,8 @@ uses
 
 // 入力ファイル内の音声ストリーム情報をTVideoInfoへ読み込む。
 procedure ReadAudioInfo(FormatContext: PAVFormatContext; var Info: TVideoInfo);
+// MPEG-TSの映像長と、映像の先頭を基準にした音声開始位置を反映する。
+procedure ReadMpegTsTiming(FormatContext: PAVFormatContext; VideoStream: PAVStream; var Info: TVideoInfo);
 
 implementation
 
@@ -40,6 +42,33 @@ begin
     Info.Audio.DurationSec := Stream.duration * Stream.time_base.num / Stream.time_base.den
   else
     Info.Audio.DurationSec := Info.DurationSec;
+end;
+
+// MPEG-TSの映像長と、映像の先頭を基準にした音声開始位置を反映する。
+procedure ReadMpegTsTiming(FormatContext: PAVFormatContext; VideoStream: PAVStream; var Info: TVideoInfo);
+var
+  AudioStream   : PAVStream; // 音声開始時刻を取得するストリーム
+  VideoTimeBase : Double;    // 映像PTSの1単位あたりの秒数
+  AudioTimeBase : Double;    // 音声PTSの1単位あたりの秒数
+begin
+  if not IsMpegTs(FormatContext) then
+    Exit;
+
+  VideoTimeBase := RationalToDouble(VideoStream.time_base);
+  if VideoTimeBase <= 0 then
+    Exit;
+  if VideoStream.duration > 0 then
+    Info.DurationSec := VideoStream.duration * VideoTimeBase;
+
+  if not Info.Audio.Present or (VideoStream.start_time = AV_NOPTS_VALUE) then
+    Exit;
+  AudioStream := StreamAt(FormatContext, Info.Audio.StreamIndex);
+  if AudioStream = nil then
+    Exit;
+  AudioTimeBase := RationalToDouble(AudioStream.time_base);
+  if (AudioTimeBase > 0) and (AudioStream.start_time <> AV_NOPTS_VALUE) then
+    Info.Audio.StartOffsetSec := AudioStream.start_time * AudioTimeBase -
+      VideoStream.start_time * VideoTimeBase;
 end;
 
 end.

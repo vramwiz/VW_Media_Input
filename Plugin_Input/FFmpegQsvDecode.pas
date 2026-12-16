@@ -96,7 +96,7 @@ begin
     ToleranceMs := EnsureRange(Ceil(3000.0 / Fps), 40, 250)
   else
     ToleranceMs := 125;
-  Result := Abs(StreamTimestampFromMs(Stream, ToleranceMs));
+  Result := Abs(StreamDurationFromMs(Stream, ToleranceMs));
   if Result <= 0 then
     Result := 1;
 end;

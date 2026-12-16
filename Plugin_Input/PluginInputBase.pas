@@ -26,7 +26,7 @@ implementation
 uses
   System.Diagnostics, System.Generics.Collections, System.Math, System.SyncObjs,
   FFmpegDecoderTypes, FFmpegDecoder,
-  PersistentFrameCache, PluginAudioInputReader, PluginInputSettings;
+  MtsRecording, PersistentFrameCache, PluginAudioInputReader, PluginInputSettings;
 
 const
   MAX_FORWARD_DECODE_GAP      = 32;                // 小さい前方ジャンプだけ順方向decodeで追う最大frame数
@@ -59,6 +59,7 @@ type
   TFileContext = record
     Decoder           : TFFmpegDecoder;          // 映像読み取り用のFFmpegデコーダ
     FileName          : string;                  // 開いている入力ファイル名
+    InputSource       : string;                  // FFmpegへ渡すファイル名または分割録画のURL
     HasVideo          : Boolean;                 // 映像ストリームをAviUtl2へ返せるか
     Width             : Integer;                 // 映像の幅
     Height            : Integer;                 // 映像の高さ
@@ -168,6 +169,18 @@ begin
   finally
     SharedFrameCacheLock.Leave;
   end;
+end;
+
+// キャッシュ済みのメタデータを使い、必要なら入力素材を開いて取得する。
+function ReadInputVideoInfo(const Source: string; const Identity: TPersistentFrameIdentity;
+  out Info: TVideoInfo; out ErrorMessage: string; out CacheHit: Boolean): Boolean;
+begin
+  CacheHit := TryReadVideoInfoCache(Identity, Info);
+  if CacheHit then
+    Exit(True);
+  Result := TFFmpegDecoder.ProbeVideoInfo(Source, Info, ErrorMessage);
+  if Result then
+    SaveVideoInfoCache(Identity, Info);
 end;
 
 // 設定された共有フレームキャッシュ上限をbyte数で返す。
@@ -563,18 +576,19 @@ begin
     Result := A;
 end;
 
-// fps実数値をAviUtl2へ返すrate/scale形式へ変換する。
-procedure FpsToRateScale(Fps: Double; out Rate, Scale: Integer);
+// ストリームのフレームレートをAviUtl2へ返すrate/scale形式へ変換する。
+procedure GetInputFrameRate(const VideoInfo: TVideoInfo; out Rate, Scale: Integer);
 var
   Divisor: Integer; // rate/scaleを約分する最大公約数
 begin
-  if Fps <= 0 then
-    Fps := 30.0;
-
-  Scale := 1000;
-  Rate := Round(Fps * Scale);
-  if Rate <= 0 then
-    Rate := 30000;
+  Rate := VideoInfo.FpsNumerator;
+  Scale := VideoInfo.FpsDenominator;
+  if (Rate <= 0) or (Scale <= 0) then
+  begin
+    Rate := 30;
+    Scale := 1;
+    Exit;
+  end;
 
   Divisor := GreatestCommonDivisor(Rate, Scale);
   Rate := Rate div Divisor;
@@ -637,8 +651,10 @@ var
   VideoInfo: TVideoInfo;
   ErrorMessage: string;
   AudioErrorMessage: string;
-{$IFDEF DEBUG}
+  RecordingParts: TArray<string>;
+  InfoReady: Boolean;
   MetadataCacheHit: Boolean;
+{$IFDEF DEBUG}
   OpenStopwatch: TStopwatch;
   StageStopwatch: TStopwatch;
   DecoderOpenMs: Double;
@@ -658,7 +674,12 @@ begin
 
   try
     Ctx^.FileName := string(fileName);
-    BuildPersistentFrameIdentity(Ctx^.FileName, Ctx^.PersistentIdentity);
+    Ctx^.InputSource := Ctx^.FileName;
+    RecordingParts := FindMtsRecordingParts(Ctx^.FileName);
+    if BuildRecordingFrameIdentity(RecordingParts, Ctx^.PersistentIdentity) then
+      Ctx^.InputSource := 'concat:file:' + string.Join('|file:', RecordingParts)
+    else
+      BuildPersistentFrameIdentity(Ctx^.FileName, Ctx^.PersistentIdentity);
 {$IFDEF DEBUG}
     if DECODE_TRACE_ENABLED then
       ClearDecodeTraceLog(Format('file="%s"', [Ctx^.FileName]));
@@ -670,40 +691,46 @@ begin
     if DECODE_TRACE_ENABLED then
       StageStopwatch := TStopwatch.StartNew;
 {$ENDIF}
-    if TryReadVideoInfoCache(Ctx^.PersistentIdentity, VideoInfo) then
+    InfoReady := ReadInputVideoInfo(Ctx^.InputSource, Ctx^.PersistentIdentity,
+      VideoInfo, ErrorMessage, MetadataCacheHit);
+    if not InfoReady and (Ctx^.InputSource <> Ctx^.FileName) then
     begin
 {$IFDEF DEBUG}
       if DECODE_TRACE_ENABLED then
-        MetadataCacheHit := True;
+        DecodeTrace(Format('mts_recording_open_failed file="%s" parts=%d err="%s"',
+          [Ctx^.FileName, Length(RecordingParts), ErrorMessage]));
 {$ENDIF}
-    end
-    else
+      Ctx^.InputSource := Ctx^.FileName;
+      BuildPersistentFrameIdentity(Ctx^.FileName, Ctx^.PersistentIdentity);
+      InfoReady := ReadInputVideoInfo(Ctx^.InputSource, Ctx^.PersistentIdentity,
+        VideoInfo, ErrorMessage, MetadataCacheHit);
+    end;
+    if not InfoReady then
     begin
-      if not TFFmpegDecoder.ProbeVideoInfo(Ctx^.FileName, VideoInfo, ErrorMessage) then
-      begin
-        Ctx^.LastError := ErrorMessage;
+      Ctx^.LastError := ErrorMessage;
 {$IFDEF DEBUG}
-        if DECODE_TRACE_ENABLED then
-        begin
-          StageStopwatch.Stop;
-          DecoderOpenMs := StageStopwatch.Elapsed.TotalMilliseconds;
-          OpenStopwatch.Stop;
-          DecodeTrace(Format(
-            'open failed file="%s" elapsed_ms=%.3f decoder_open_ms=%.3f err="%s"',
-            [Ctx^.FileName, OpenStopwatch.Elapsed.TotalMilliseconds, DecoderOpenMs,
-             ErrorMessage]));
-        end;
-{$ENDIF}
-        FreeFileContext(Ctx);
-        Exit;
+      if DECODE_TRACE_ENABLED then
+      begin
+        StageStopwatch.Stop;
+        DecoderOpenMs := StageStopwatch.Elapsed.TotalMilliseconds;
+        OpenStopwatch.Stop;
+        DecodeTrace(Format(
+          'open failed file="%s" elapsed_ms=%.3f decoder_open_ms=%.3f err="%s"',
+          [Ctx^.FileName, OpenStopwatch.Elapsed.TotalMilliseconds, DecoderOpenMs,
+           ErrorMessage]));
       end;
-      SaveVideoInfoCache(Ctx^.PersistentIdentity, VideoInfo);
+{$ENDIF}
+      FreeFileContext(Ctx);
+      Exit;
     end;
 {$IFDEF DEBUG}
     if DECODE_TRACE_ENABLED then
     begin
       StageStopwatch.Stop;
       DecoderOpenMs := StageStopwatch.Elapsed.TotalMilliseconds;
+      if Ctx^.InputSource <> Ctx^.FileName then
+        DecodeTrace(Format('mts_recording_open file="%s" parts=%d last="%s"',
+          [Ctx^.FileName, Length(RecordingParts), RecordingParts[High(RecordingParts)]]));
     end;
 {$ENDIF}
 
@@ -717,7 +744,7 @@ begin
       Ctx^.Width := VideoInfo.Width;
       Ctx^.Height := VideoInfo.Height;
       Ctx^.DurationSec := VideoInfo.DurationSec;
-      FpsToRateScale(VideoInfo.Fps, Ctx^.Rate, Ctx^.Scale);
+      GetInputFrameRate(VideoInfo, Ctx^.Rate, Ctx^.Scale);
 
       if Ctx^.HasVideo and (Ctx^.DurationSec > 0) then
         Ctx^.FrameCount := Max(1, Round(Ctx^.DurationSec * Ctx^.Rate / Ctx^.Scale))
@@ -772,7 +799,7 @@ begin
           StageStopwatch := TStopwatch.StartNew;
 {$ENDIF}
         Ctx^.AudioInput := TPluginAudioInputReader.Create;
-        if not Ctx^.AudioInput.Open(Ctx^.FileName, VideoInfo, AudioErrorMessage) then
+        if not Ctx^.AudioInput.Open(Ctx^.InputSource, VideoInfo, AudioErrorMessage) then
         begin
           Ctx^.AudioInput.Free;
           Ctx^.AudioInput := nil;
@@ -995,7 +1022,7 @@ begin
       LazyOpenStopwatch := TStopwatch.StartNew;
 {$ENDIF}
     Ctx^.Decoder := TFFmpegDecoder.Create;
-    if not Ctx^.Decoder.Open(Ctx^.FileName, OpenedVideoInfo, ErrorMessage) then
+    if not Ctx^.Decoder.Open(Ctx^.InputSource, OpenedVideoInfo, ErrorMessage) then
     begin
       Ctx^.Decoder.Free;
       Ctx^.Decoder := nil;
@@ -1061,7 +1088,7 @@ begin
   else
   begin
     DecodeRoute := 'seek';
-    PositionMs := Round(frame * Ctx^.Scale * 1000.0 / Ctx^.Rate);
+    PositionMs := Trunc(frame * 1000.0 * Ctx^.Scale / Ctx^.Rate);
     case Ctx^.VideoOutputFormat of
       VIDEO_OUTPUT_BGR24:
         Decoded := Ctx^.Decoder.DecodeFrameToBgr24(PositionMs, buf, VideoStride(Ctx), ErrorMessage);

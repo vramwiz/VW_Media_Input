@@ -86,12 +86,17 @@ type
     pts_wrap_bits       : Integer;               // PTS折り返しビット数
   end;
 
+  PAVInputFormat = ^TAVInputFormat;
+  TAVInputFormat = record
+    name : PAnsiChar; // FFmpegのdemuxer名
+  end;
+
   PAVFormatContext = ^TAVFormatContext;
   PPAVFormatContext = ^PAVFormatContext;
   // FFmpegの入力フォーマットコンテキスト。
   TAVFormatContext = record
     av_class         : Pointer;      // FFmpeg内部クラス情報
-    iformat          : Pointer;      // 入力フォーマット
+    iformat          : PAVInputFormat; // 入力フォーマット
     oformat          : Pointer;      // 出力フォーマット
     priv_data        : Pointer;      // FFmpeg内部用データ
     pb               : Pointer;      // I/Oコンテキスト
@@ -219,6 +224,7 @@ const
   AV_DISPOSITION_ATTACHED_PIC = $0400;                // 音声ファイルなどへ埋め込まれた添付画像
   AV_TIME_BASE                = 1000000;              // FFmpegの標準時間単位
   AVSEEK_FLAG_BACKWARD     = 1;                    // 目的位置以前のkey frameへseekする
+  AVSEEK_FLAG_BYTE         = 2;                    // バイト位置へseekする
   AV_PIX_FMT_YUV420P       = 0;                    // I420へ直接渡せるplanar YUV420形式
   AV_PIX_FMT_YUYV422       = 1;                    // YUY2へ渡すpacked YUV422形式
   AV_PIX_FMT_BGR24         = 3;                    // 24bit BGR形式
@@ -297,9 +303,15 @@ function RationalToDouble(const Value: TAVRational): Double;
 function RationalToText(const Value: TAVRational): string;
 // フォーマットコンテキストから指定ストリームを取り出す。
 function StreamAt(FormatContext: PAVFormatContext; StreamIndex: Integer): PAVStream;
-// ミリ秒位置をストリーム時間軸のPTSへ変換する。
+// コンテナがMPEG-TSとして開かれているか確認する。
+function IsMpegTs(FormatContext: PAVFormatContext): Boolean;
+// 指定PTSより前にseekし、MPEG-TSでは参照フレームの読み込み区間を確保する。
+function SeekVideoTimestamp(FormatContext: PAVFormatContext; Stream: PAVStream; TargetTs: Int64): Integer;
+// ミリ秒の長さをストリーム時間単位へ変換する。
+function StreamDurationFromMs(Stream: PAVStream; DurationMs: Integer): Int64;
+// ストリーム先頭からのミリ秒位置をPTSへ変換する。
 function StreamTimestampFromMs(Stream: PAVStream; PositionMs: Integer): Int64;
-// ストリーム時間軸のPTSをミリ秒位置へ変換する。
+// PTSをストリーム先頭からのミリ秒位置へ変換する。
 function StreamTimestampToMs(Stream: PAVStream; Timestamp: Int64): Integer;
 // FFmpegのサンプル形式番号を表示用文字列に変換する。
 function SampleFormatName(SampleFormat: Integer): string;
@@ -446,22 +458,60 @@ begin
   Result := PAVStream(PPointer(NativeUInt(FormatContext.streams) + NativeUInt(StreamIndex) * SizeOf(Pointer))^);
 end;
 
-// ミリ秒位置をストリーム時間軸のPTSへ変換する。
-function StreamTimestampFromMs(Stream: PAVStream; PositionMs: Integer): Int64;
+// コンテナがMPEG-TSとして開かれているか確認する。
+function IsMpegTs(FormatContext: PAVFormatContext): Boolean;
+begin
+  Result := (FormatContext.iformat <> nil) and (AnsiString(FormatContext.iformat.name) = 'mpegts');
+end;
+
+// 指定PTSより前にseekし、MPEG-TSでは参照フレームの読み込み区間を確保する。
+function SeekVideoTimestamp(FormatContext: PAVFormatContext; Stream: PAVStream; TargetTs: Int64): Integer;
+const
+  MPEG_TS_PREROLL_MS = 1000; // MPEG-TSのseekで先に読み込む映像区間 ms
+var
+  SeekTs : Int64; // demuxerへ渡す実際のseek先
+begin
+  SeekTs := TargetTs;
+  if IsMpegTs(FormatContext) then
+  begin
+    Dec(SeekTs, StreamDurationFromMs(Stream, MPEG_TS_PREROLL_MS));
+    if (Stream.start_time <> AV_NOPTS_VALUE) and (SeekTs <= Stream.start_time) then
+    begin
+      Result := TFFmpegApi.av_seek_frame(FormatContext, -1, 0, AVSEEK_FLAG_BYTE);
+      if Result >= 0 then
+        Exit;
+      SeekTs := Stream.start_time;
+    end;
+  end;
+  Result := TFFmpegApi.av_seek_frame(FormatContext, Stream.index, SeekTs, AVSEEK_FLAG_BACKWARD);
+end;
+
+// ミリ秒の長さをストリーム時間単位へ変換する。
+function StreamDurationFromMs(Stream: PAVStream; DurationMs: Integer): Int64;
 begin
   if (Stream.time_base.num <= 0) or (Stream.time_base.den <= 0) then
     Result := 0
   else
-    Result := Round((PositionMs / 1000.0) * Stream.time_base.den / Stream.time_base.num);
+    Result := Round((DurationMs / 1000.0) * Stream.time_base.den / Stream.time_base.num);
 end;
 
-// ストリーム時間軸のPTSをミリ秒位置へ変換する。
+// ストリーム先頭からのミリ秒位置をPTSへ変換する。
+function StreamTimestampFromMs(Stream: PAVStream; PositionMs: Integer): Int64;
+begin
+  Result := StreamDurationFromMs(Stream, PositionMs);
+  if (Stream.time_base.num > 0) and (Stream.time_base.den > 0) and
+     (Stream.start_time <> AV_NOPTS_VALUE) then
+    Inc(Result, Stream.start_time);
+end;
+
+// PTSをストリーム先頭からのミリ秒位置へ変換する。
 function StreamTimestampToMs(Stream: PAVStream; Timestamp: Int64): Integer;
 begin
   if (Timestamp = AV_NOPTS_VALUE) or (Stream.time_base.num <= 0) or (Stream.time_base.den <= 0) then
-    Result := -1
-  else
-    Result := Round(Timestamp * 1000.0 * Stream.time_base.num / Stream.time_base.den);
+    Exit(-1);
+  if Stream.start_time <> AV_NOPTS_VALUE then
+    Dec(Timestamp, Stream.start_time);
+  Result := Round(Timestamp * 1000.0 * Stream.time_base.num / Stream.time_base.den);
 end;
 
 // FFmpegのサンプル形式番号を表示用文字列に変換する。

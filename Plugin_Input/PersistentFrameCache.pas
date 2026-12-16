@@ -7,14 +7,16 @@ interface
 
 type
   TPersistentFrameIdentity = record
-    NormalizedPath : string; // 大文字小文字を無視して正規化した入力ファイルの絶対パス
+    NormalizedPath : string; // 正規化した絶対パスと録画種別から作る入力の識別子
     FileSize       : Int64;  // キャッシュ作成時の入力ファイルサイズ
-    LastWriteTime  : Int64;  // キャッシュ作成時の入力ファイル最終更新時刻
+    LastWriteTime  : Int64;  // 入力ファイルの更新時刻、または分割録画すべての更新情報のハッシュ
   end;
 
 // 入力ファイルのサイズと最終更新時刻を含むキャッシュ同一性を作る
 function BuildPersistentFrameIdentity(const FileName: string;
   out Identity: TPersistentFrameIdentity): Boolean;
+// 分割録画の構成と各パートの更新情報をまとめたキャッシュ同一性を作る
+function BuildRecordingFrameIdentity(const Parts: TArray<string>; out Identity: TPersistentFrameIdentity): Boolean;
 // 同一性と映像形式が一致する正確なフレームをディスクキャッシュから読む
 function TryReadPersistentFrame(const Identity: TPersistentFrameIdentity;
   Frame, Width, Height, OutputFormat, ImageSize: Integer; Buffer: Pointer): Boolean;
@@ -33,7 +35,7 @@ uses
 
 const
   CACHE_MAGIC              = UInt64($3148434143464D56); // 永続フレームキャッシュを識別する値
-  CACHE_VERSION            = 1;                         // キャッシュヘッダーの互換性番号
+  CACHE_VERSION            = 2;                         // デコード結果とヘッダーの互換性番号
   CACHE_EXTENSION          = '.vfc';                    // 永続フレームキャッシュの拡張子
   CACHE_QUEUE_LIMIT        = 128;                       // 書き込み待ちで保持する最大フレーム数
   CACHE_CLEAN_INTERVAL     = 64;                        // LRU容量整理を行う書き込み間隔
@@ -183,6 +185,45 @@ begin
   Identity.FileSize := Int64(UInt64(Attributes.nFileSizeLow) or
     (UInt64(Attributes.nFileSizeHigh) shl 32));
   Identity.LastWriteTime := FileTimeToIdentityValue(Attributes.ftLastWriteTime);
+end;
+
+// 分割録画の構成と各パートの更新情報をまとめたキャッシュ同一性を作る
+function BuildRecordingFrameIdentity(const Parts: TArray<string>; out Identity: TPersistentFrameIdentity): Boolean;
+var
+  Manifest  : TStringBuilder;         // 録画順に記録した各パートの同一性
+  Signature : UTF8String;             // ハッシュ計算に渡すUTF-8バイト列
+  Part      : TPersistentFrameIdentity; // 現在のパートの同一性
+  FirstPath : string;                 // 録画の先頭ファイルの正規化パス
+  TotalSize : Int64;                  // 録画を構成する全パートのバイト数
+  FileName  : string;                 // 現在のパートのファイル名
+begin
+  Result := False;
+  Identity := Default(TPersistentFrameIdentity);
+  if Length(Parts) < 2 then
+    Exit;
+
+  FirstPath := '';
+  TotalSize := 0;
+  Manifest := TStringBuilder.Create;
+  try
+    for FileName in Parts do
+    begin
+      if not BuildPersistentFrameIdentity(FileName, Part) then
+        Exit;
+      if FirstPath = '' then
+        FirstPath := Part.NormalizedPath;
+      Inc(TotalSize, Part.FileSize);
+      Manifest.Append(Part.NormalizedPath).Append('|').Append(Part.FileSize).Append('|')
+        .Append(Part.LastWriteTime).Append('|');
+    end;
+    Signature := UTF8String(Manifest.ToString);
+    Identity.NormalizedPath := FirstPath + '|mts-recording';
+    Identity.FileSize := TotalSize;
+    Identity.LastWriteTime := Int64(HashBuffer64(@Signature[1], Length(Signature)));
+    Result := True;
+  finally
+    Manifest.Free;
+  end;
 end;
 
 // LRU判定のためキャッシュファイルの最終更新時刻を現在時刻へ進める
