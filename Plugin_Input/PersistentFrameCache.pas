@@ -35,7 +35,7 @@ uses
 
 const
   CACHE_MAGIC              = UInt64($3148434143464D56); // 永続フレームキャッシュを識別する値
-  CACHE_VERSION            = 2;                         // デコード結果とヘッダーの互換性番号
+  CACHE_VERSION            = 3;                         // デコード結果とヘッダーの互換性番号
   CACHE_EXTENSION          = '.vfc';                    // 永続フレームキャッシュの拡張子
   CACHE_QUEUE_LIMIT        = 128;                       // 書き込み待ちで保持する最大フレーム数
   CACHE_CLEAN_INTERVAL     = 64;                        // LRU容量整理を行う書き込み間隔
@@ -135,7 +135,7 @@ end;
 function PersistentFrameKeyText(const Identity: TPersistentFrameIdentity;
   Frame, Width, Height, OutputFormat, ImageSize: Integer): UTF8String;
 begin
-  Result := UTF8String(Identity.NormalizedPath + '|' +
+  Result := UTF8String(IntToStr(CACHE_VERSION) + '|' + Identity.NormalizedPath + '|' +
     IntToStr(Identity.FileSize) + '|' + IntToStr(Identity.LastWriteTime) + '|' +
     IntToStr(Frame) + '|' + IntToStr(Width) + '|' + IntToStr(Height) + '|' +
     IntToStr(OutputFormat) + '|' + IntToStr(ImageSize));

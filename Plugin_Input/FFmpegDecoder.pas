@@ -70,19 +70,19 @@ type
     function DecodeFrameToBitmap(PositionMs: Integer; Bitmap: TBitmap;
       out ErrorMessage: string): Boolean; overload;
     // 指定ミリ秒位置へシークしてフレームを32bit BGRxバッファへ直接変換する
-    function DecodeFrameToBgrx32(PositionMs: Integer; Buffer: Pointer;
+    function DecodeFrameToBgrx32(PositionMs: Double; Buffer: Pointer;
       BufferStride: Integer; out ErrorMessage: string): Boolean;
     // 指定ミリ秒位置へシークしてフレームを24bit BGRバッファへ直接変換する
-    function DecodeFrameToBgr24(PositionMs: Integer; Buffer: Pointer;
+    function DecodeFrameToBgr24(PositionMs: Double; Buffer: Pointer;
       BufferStride: Integer; out ErrorMessage: string): Boolean;
     // 指定ミリ秒位置へシークしてフレームをYUY2バッファへ直接変換する
-    function DecodeFrameToYuy2(PositionMs: Integer; Buffer: Pointer;
+    function DecodeFrameToYuy2(PositionMs: Double; Buffer: Pointer;
       BufferStride: Integer; out ErrorMessage: string): Boolean;
     // 指定ミリ秒位置へシークしてフレームをI420バッファへ直接変換する
-    function DecodeFrameToI420(PositionMs: Integer; Buffer: Pointer;
+    function DecodeFrameToI420(PositionMs: Double; Buffer: Pointer;
       BufferStride: Integer; out ErrorMessage: string): Boolean;
     // 指定ミリ秒位置へシークしてフレームをYC48バッファへ直接変換する
-    function DecodeFrameToYc48(PositionMs: Integer; Buffer: Pointer;
+    function DecodeFrameToYc48(PositionMs: Double; Buffer: Pointer;
       BufferStride: Integer; out ErrorMessage: string): Boolean;
     // 現在位置から次の映像フレームを順方向デコードする
     function DecodeNextFrameToBitmap(Bitmap: TBitmap; out PositionMs: Integer;
@@ -850,7 +850,10 @@ begin
       ErrorMessage := TFFmpegApi.ErrorText(Ret);
       Exit;
     end;
-    TFFmpegApi.avcodec_flush_buffers(CodecContext);
+    if not FlushVideoDecoderForSeek(CodecContext, Frame,
+      FVideoUsesQsv and FContext.VideoDecodeStarted, ErrorMessage) then
+      Exit;
+    FContext.VideoDecodeStarted := False;
     if FAudioCodecContext <> nil then
       TFFmpegApi.avcodec_flush_buffers(PAVCodecContext(FAudioCodecContext));
 
@@ -864,6 +867,7 @@ begin
         Ret := TFFmpegApi.avcodec_send_packet(CodecContext, Packet);
         if Ret < 0 then
           Continue;
+        FContext.VideoDecodeStarted := True;
 
         while TFFmpegApi.avcodec_receive_frame(CodecContext, Frame) = 0 do
         begin
@@ -891,7 +895,7 @@ begin
 end;
 
 // 指定ミリ秒位置へシークしてフレームを32bit BGRxバッファへ直接変換する
-function TFFmpegDecoder.DecodeFrameToBgrx32(PositionMs: Integer; Buffer: Pointer;
+function TFFmpegDecoder.DecodeFrameToBgrx32(PositionMs: Double; Buffer: Pointer;
   BufferStride: Integer; out ErrorMessage: string): Boolean;
 begin
   SyncContextFromFields;
@@ -901,7 +905,7 @@ begin
 end;
 
 // 指定ミリ秒位置へシークしてフレームを24bit BGRバッファへ直接変換する
-function TFFmpegDecoder.DecodeFrameToBgr24(PositionMs: Integer; Buffer: Pointer;
+function TFFmpegDecoder.DecodeFrameToBgr24(PositionMs: Double; Buffer: Pointer;
   BufferStride: Integer; out ErrorMessage: string): Boolean;
 begin
   SyncContextFromFields;
@@ -911,7 +915,7 @@ begin
 end;
 
 // 指定ミリ秒位置へシークしてフレームをYUY2バッファへ直接変換する
-function TFFmpegDecoder.DecodeFrameToYuy2(PositionMs: Integer; Buffer: Pointer;
+function TFFmpegDecoder.DecodeFrameToYuy2(PositionMs: Double; Buffer: Pointer;
   BufferStride: Integer; out ErrorMessage: string): Boolean;
 begin
   SyncContextFromFields;
@@ -921,7 +925,7 @@ begin
 end;
 
 // 指定ミリ秒位置へシークしてフレームをI420バッファへ直接変換する
-function TFFmpegDecoder.DecodeFrameToI420(PositionMs: Integer; Buffer: Pointer;
+function TFFmpegDecoder.DecodeFrameToI420(PositionMs: Double; Buffer: Pointer;
   BufferStride: Integer; out ErrorMessage: string): Boolean;
 begin
   SyncContextFromFields;
@@ -931,7 +935,7 @@ begin
 end;
 
 // 指定ミリ秒位置へシークしてフレームをYC48バッファへ直接変換する
-function TFFmpegDecoder.DecodeFrameToYc48(PositionMs: Integer; Buffer: Pointer;
+function TFFmpegDecoder.DecodeFrameToYc48(PositionMs: Double; Buffer: Pointer;
   BufferStride: Integer; out ErrorMessage: string): Boolean;
 begin
   SyncContextFromFields;
@@ -984,6 +988,7 @@ begin
         Ret := TFFmpegApi.avcodec_send_packet(CodecContext, Packet);
         if Ret < 0 then
           Continue;
+        FContext.VideoDecodeStarted := True;
 
         while TFFmpegApi.avcodec_receive_frame(CodecContext, Frame) = 0 do
         begin

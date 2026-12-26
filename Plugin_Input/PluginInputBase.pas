@@ -924,7 +924,7 @@ end;
 function PluginInputReadVideo(ih: INPUT_HANDLE; frame: Integer; buf: Pointer): Integer;
 var
   Ctx: PFileContext;
-  PositionMs: Integer;
+  PositionMs: Double;
   PositionMsOut: Integer;
   ErrorMessage: string;
   ImageSize: Integer;
@@ -1088,7 +1088,8 @@ begin
   else
   begin
     DecodeRoute := 'seek';
-    PositionMs := Trunc(frame * 1000.0 * Ctx^.Scale / Ctx^.Rate);
+    // ソースのPTSへ変換するまでミリ秒の小数部分を保持する。
+    PositionMs := Double(frame) * Ctx^.Scale * 1000.0 / Ctx^.Rate;
     case Ctx^.VideoOutputFormat of
       VIDEO_OUTPUT_BGR24:
         Decoded := Ctx^.Decoder.DecodeFrameToBgr24(PositionMs, buf, VideoStride(Ctx), ErrorMessage);
@@ -1126,14 +1127,14 @@ begin
     if IsSlowRead then
       Inc(Ctx^.SlowReadVideoCount);
     DecodeTrace(Format('read_video file="%s" frame=%d last=%d gap=%d ' +
-      'route=%s ok=%s elapsed_ms=%.3f image_size=%d pos_ms=%d err=%s',
+      'route=%s ok=%s elapsed_ms=%.3f image_size=%d pos_ms=%.3f err=%s',
       [Ctx^.FileName, frame, Ctx^.LastDecodedFrame, FrameGap, DecodeRoute,
        BoolToStr(Decoded, True),
        ReadElapsedMs, ImageSize, PositionMs, ErrorMessage]));
     if IsSlowRead then
       DecodeTrace(Format('read_video_slow file="%s" frame=%d last=%d gap=%d ' +
         'route=%s elapsed_ms=%.3f frame_budget_ms=%.3f threshold_ms=%.3f ' +
-        'pos_ms=%d ok=%s err=%s',
+        'pos_ms=%.3f ok=%s err=%s',
         [Ctx^.FileName, frame, Ctx^.LastDecodedFrame, FrameGap, DecodeRoute,
          ReadElapsedMs, ExpectedFrameMs, READ_VIDEO_SLOW_MS, PositionMs,
          BoolToStr(Decoded, True), ErrorMessage]));
@@ -1142,6 +1143,9 @@ begin
 
   if not Decoded then
   begin
+    // 次の要求は新しいdecoderでシークし、失敗した位置から順方向読み取りを続けない。
+    FreeAndNil(Ctx^.Decoder);
+    Ctx^.LastDecodedFrame := -1;
     Ctx^.LastError := ErrorMessage;
     Exit;
   end;

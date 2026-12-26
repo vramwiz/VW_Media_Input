@@ -10,7 +10,7 @@ uses
 
 function DecodeFrameToBgr24(
   Context: TFFmpegDecoderContext;
-  PositionMs: Integer;
+  PositionMs: Double;
   Buffer: Pointer;
   BufferStride: Integer;
   out ErrorMessage: string
@@ -57,7 +57,7 @@ end;
 
 function DecodeFrameToBgr24(
   Context: TFFmpegDecoderContext;
-  PositionMs: Integer;
+  PositionMs: Double;
   Buffer: Pointer;
   BufferStride: Integer;
   out ErrorMessage: string
@@ -125,7 +125,10 @@ begin
       ErrorMessage := TFFmpegApi.ErrorText(Ret);
       Exit;
     end;
-    TFFmpegApi.avcodec_flush_buffers(CodecContext);
+    if not FlushVideoDecoderForSeek(CodecContext, Frame,
+      Context.VideoUsesQsv and Context.VideoDecodeStarted, ErrorMessage) then
+      Exit;
+    Context.VideoDecodeStarted := False;
     if Context.AudioCodecContext <> nil then
       TFFmpegApi.avcodec_flush_buffers(PAVCodecContext(Context.AudioCodecContext));
 
@@ -156,6 +159,7 @@ begin
         Ret := TFFmpegApi.avcodec_send_packet(CodecContext, Packet);
         if Ret < 0 then
           Continue;
+        Context.VideoDecodeStarted := True;
 
         while TFFmpegApi.avcodec_receive_frame(CodecContext, Frame) = 0 do
         begin
@@ -193,7 +197,7 @@ begin
 {$IFDEF DEBUG}
             if DECODE_TRACE_ENABLED then
               DecodeTrace(Format(
-                'seek_decode_bgr24 file="%s" pos_ms=%d target_ts=%d ' +
+                'seek_decode_bgr24 file="%s" pos_ms=%.3f target_ts=%d ' +
                 'frame_pts=%d read_packets=%d video_packets=%d ' +
                 'decoded_frames=%d elapsed_ms=%.3f convert_ms=%.3f',
                 [Context.FileName, PositionMs, TargetTs, Frame.pts,
@@ -216,7 +220,7 @@ begin
 {$IFDEF DEBUG}
     if DECODE_TRACE_ENABLED then
       DecodeTrace(Format(
-        'seek_decode_bgr24_failed file="%s" pos_ms=%d target_ts=%d ' +
+        'seek_decode_bgr24_failed file="%s" pos_ms=%.3f target_ts=%d ' +
         'read_packets=%d video_packets=%d decoded_frames=%d elapsed_ms=%.3f',
         [Context.FileName, PositionMs, TargetTs, ReadPacketCount, VideoPacketCount, DecodedFrameCount,
          TotalStopwatch.Elapsed.TotalMilliseconds]));

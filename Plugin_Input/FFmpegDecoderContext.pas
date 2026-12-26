@@ -14,6 +14,7 @@ type
     FileName           : string;           // 開いている入力ファイル名
     FormatContext      : Pointer;          // FFmpeg format context
     CodecContext       : Pointer;          // 映像decoder codec context
+    VideoDecodeStarted : Boolean;          // 現在の映像decoderへpacketを送信済みか
     Stream             : Pointer;          // 映像stream
     StreamIndex        : Integer;          // 映像stream index
     AudioCodecContext  : Pointer;          // 音声decoder codec context

@@ -18,6 +18,9 @@ const
 function QsvDecoderNameForCodecId(CodecId: Integer): AnsiString;
 // QSV用のHW device contextを作成する。
 function CreateQsvDevice(out DeviceContext: PAVBufferRef; out ErrorMessage: string): Boolean;
+// QSVの遅延フレームを取り切ってから、シーク用にdecoderをリセットする。
+function FlushVideoDecoderForSeek(CodecContext: PAVCodecContext; Frame: PAVFrame;
+  DrainDelayedFrames: Boolean; out ErrorMessage: string): Boolean;
 // seek後に送ったpacketの最大timestampを更新する。
 procedure UpdateQsvSeekPacketTimestamp(Packet: PAVPacket; var MaxTimestamp: Int64);
 // QSVのフレーム並べ替えを許容するtimestamp幅を返す。
@@ -68,6 +71,41 @@ begin
   Result := Ret >= 0;
   if not Result then
     ErrorMessage := TFFmpegApi.ErrorText(Ret);
+end;
+
+// FFmpegのflushだけでは、QSVの非同期出力に前回のフレームが残ることがある。
+function FlushVideoDecoderForSeek(CodecContext: PAVCodecContext; Frame: PAVFrame;
+  DrainDelayedFrames: Boolean; out ErrorMessage: string): Boolean;
+const
+  AVERROR_EAGAIN = -11;        // 受信を進めてから送信を再試行する
+  AVERROR_EOF    = -541478725; // 遅延フレームの受信が完了した
+var
+  Ret: Integer;
+begin
+  if DrainDelayedFrames then
+  begin
+    Ret := TFFmpegApi.avcodec_send_packet(CodecContext, nil);
+    while Ret = AVERROR_EAGAIN do
+    begin
+      Ret := TFFmpegApi.avcodec_receive_frame(CodecContext, Frame);
+      if Ret <> 0 then
+        Break;
+      Ret := TFFmpegApi.avcodec_send_packet(CodecContext, nil);
+    end;
+    if (Ret = 0) or (Ret = AVERROR_EOF) then
+      repeat
+        Ret := TFFmpegApi.avcodec_receive_frame(CodecContext, Frame);
+      until Ret <> 0;
+
+    if Ret <> AVERROR_EOF then
+    begin
+      ErrorMessage := 'Failed to drain QSV before seek: ' + TFFmpegApi.ErrorText(Ret);
+      Exit(False);
+    end;
+  end;
+
+  TFFmpegApi.avcodec_flush_buffers(CodecContext);
+  Result := True;
 end;
 
 procedure UpdateQsvSeekPacketTimestamp(Packet: PAVPacket; var MaxTimestamp: Int64);

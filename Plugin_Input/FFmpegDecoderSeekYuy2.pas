@@ -10,7 +10,7 @@ uses
 
 function DecodeFrameToYuy2(
   Context: TFFmpegDecoderContext;
-  PositionMs: Integer;
+  PositionMs: Double;
   Buffer: Pointer;
   BufferStride: Integer;
   out ErrorMessage: string
@@ -94,7 +94,7 @@ end;
 
 function DecodeFrameToYuy2(
   Context: TFFmpegDecoderContext;
-  PositionMs: Integer;
+  PositionMs: Double;
   Buffer: Pointer;
   BufferStride: Integer;
   out ErrorMessage: string
@@ -187,7 +187,7 @@ var
     if DECODE_TRACE_ENABLED then
     begin
       DecodeTrace(Format(
-        'seek_decode_yuy2 file="%s" decoder="%s" qsv=%s pos_ms=%d ' +
+        'seek_decode_yuy2 file="%s" decoder="%s" qsv=%s pos_ms=%.3f ' +
         'target_ts=%d frame_pts=%d read_packets=%d video_packets=%d ' +
         'decoded_frames=%d src_fmt=%d dst_fmt=%d hw_transfer=%s ' +
         'slow_stage="%s" elapsed_ms=%.3f seek_ms=%.3f read_ms=%.3f decode_ms=%.3f ' +
@@ -201,7 +201,7 @@ var
       if SlowStage <> '' then
         DecodeTrace(Format(
           'seek_decode_yuy2_slow file="%s" decoder="%s" qsv=%s stage="%s" ' +
-          'pos_ms=%d target_ts=%d frame_pts=%d elapsed_ms=%.3f seek_ms=%.3f ' +
+          'pos_ms=%.3f target_ts=%d frame_pts=%d elapsed_ms=%.3f seek_ms=%.3f ' +
           'read_ms=%.3f decode_ms=%.3f transfer_ms=%.3f convert_ms=%.3f read_packets=%d ' +
           'video_packets=%d decoded_frames=%d',
           [Context.FileName, Context.VideoDecoderName, BoolToStr(Context.VideoUsesQsv, True),
@@ -321,7 +321,10 @@ begin
       ErrorMessage := TFFmpegApi.ErrorText(Ret);
       Exit;
     end;
-    TFFmpegApi.avcodec_flush_buffers(CodecContext);
+    if not FlushVideoDecoderForSeek(CodecContext, Frame,
+      Context.VideoUsesQsv and Context.VideoDecodeStarted, ErrorMessage) then
+      Exit;
+    Context.VideoDecodeStarted := False;
     if Context.AudioCodecContext <> nil then
       TFFmpegApi.avcodec_flush_buffers(PAVCodecContext(Context.AudioCodecContext));
 
@@ -379,6 +382,7 @@ begin
 {$ENDIF}
           Continue;
         end;
+        Context.VideoDecodeStarted := True;
 
         if ReceiveTargetFrame then
         begin
@@ -429,7 +433,7 @@ begin
 {$IFDEF DEBUG}
     if DECODE_TRACE_ENABLED then
       DecodeTrace(Format(
-        'seek_decode_yuy2_failed file="%s" decoder="%s" qsv=%s pos_ms=%d ' +
+        'seek_decode_yuy2_failed file="%s" decoder="%s" qsv=%s pos_ms=%.3f ' +
         'target_ts=%d read_packets=%d video_packets=%d decoded_frames=%d ' +
         'last_pts=%d last_fmt=%d packet_send_ret=%d packet_send_err="%s" ' +
         'drain_ret=%d drain_err="%s" receive_ret=%d receive_err="%s" ' +

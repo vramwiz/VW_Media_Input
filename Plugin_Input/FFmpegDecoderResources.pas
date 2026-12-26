@@ -84,6 +84,7 @@ begin
   begin
     TFFmpegApi.avcodec_free_context(@TypedCodecContext);
     Context.CodecContext := nil;
+    Context.VideoDecodeStarted := False;
   end;
 
   TypedQsvDeviceContext := PAVBufferRef(Context.QsvDeviceContext);

@@ -308,9 +308,9 @@ function IsMpegTs(FormatContext: PAVFormatContext): Boolean;
 // 指定PTSより前にseekし、MPEG-TSでは参照フレームの読み込み区間を確保する。
 function SeekVideoTimestamp(FormatContext: PAVFormatContext; Stream: PAVStream; TargetTs: Int64): Integer;
 // ミリ秒の長さをストリーム時間単位へ変換する。
-function StreamDurationFromMs(Stream: PAVStream; DurationMs: Integer): Int64;
+function StreamDurationFromMs(Stream: PAVStream; DurationMs: Double): Int64;
 // ストリーム先頭からのミリ秒位置をPTSへ変換する。
-function StreamTimestampFromMs(Stream: PAVStream; PositionMs: Integer): Int64;
+function StreamTimestampFromMs(Stream: PAVStream; PositionMs: Double): Int64;
 // PTSをストリーム先頭からのミリ秒位置へ変換する。
 function StreamTimestampToMs(Stream: PAVStream; Timestamp: Int64): Integer;
 // FFmpegのサンプル形式番号を表示用文字列に変換する。
@@ -487,7 +487,7 @@ begin
 end;
 
 // ミリ秒の長さをストリーム時間単位へ変換する。
-function StreamDurationFromMs(Stream: PAVStream; DurationMs: Integer): Int64;
+function StreamDurationFromMs(Stream: PAVStream; DurationMs: Double): Int64;
 begin
   if (Stream.time_base.num <= 0) or (Stream.time_base.den <= 0) then
     Result := 0
@@ -496,7 +496,7 @@ begin
 end;
 
 // ストリーム先頭からのミリ秒位置をPTSへ変換する。
-function StreamTimestampFromMs(Stream: PAVStream; PositionMs: Integer): Int64;
+function StreamTimestampFromMs(Stream: PAVStream; PositionMs: Double): Int64;
 begin
   Result := StreamDurationFromMs(Stream, PositionMs);
   if (Stream.time_base.num > 0) and (Stream.time_base.den > 0) and

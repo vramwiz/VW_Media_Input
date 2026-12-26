@@ -10,7 +10,7 @@ uses
 
 function DecodeFrameToBgrx32(
   Context: TFFmpegDecoderContext;
-  PositionMs: Integer;
+  PositionMs: Double;
   Buffer: Pointer;
   BufferStride: Integer;
   out ErrorMessage: string
@@ -94,7 +94,7 @@ end;
 
 function DecodeFrameToBgrx32(
   Context: TFFmpegDecoderContext;
-  PositionMs: Integer;
+  PositionMs: Double;
   Buffer: Pointer;
   BufferStride: Integer;
   out ErrorMessage: string
@@ -190,7 +190,10 @@ begin
       ErrorMessage := TFFmpegApi.ErrorText(Ret);
       Exit;
     end;
-    TFFmpegApi.avcodec_flush_buffers(CodecContext);
+    if not FlushVideoDecoderForSeek(CodecContext, Frame,
+      Context.VideoUsesQsv and Context.VideoDecodeStarted, ErrorMessage) then
+      Exit;
+    Context.VideoDecodeStarted := False;
     if Context.AudioCodecContext <> nil then
       TFFmpegApi.avcodec_flush_buffers(PAVCodecContext(Context.AudioCodecContext));
 
@@ -244,6 +247,7 @@ begin
 {$ENDIF}
           Continue;
         end;
+        Context.VideoDecodeStarted := True;
 
         while TFFmpegApi.avcodec_receive_frame(CodecContext, Frame) = 0 do
         begin
@@ -316,7 +320,7 @@ begin
             if DECODE_TRACE_ENABLED then
             begin
               DecodeTrace(Format(
-                'seek_decode file="%s" decoder="%s" qsv=%s pos_ms=%d ' +
+                'seek_decode file="%s" decoder="%s" qsv=%s pos_ms=%.3f ' +
                 'target_ts=%d frame_pts=%d read_packets=%d video_packets=%d ' +
                 'decoded_frames=%d src_fmt=%d dst_fmt=%d slow_stage="%s" elapsed_ms=%.3f ' +
                 'seek_ms=%.3f read_ms=%.3f decode_ms=%.3f transfer_ms=%.3f convert_ms=%.3f',
@@ -329,7 +333,7 @@ begin
               if SlowStage <> '' then
                 DecodeTrace(Format(
                   'seek_decode_slow file="%s" decoder="%s" qsv=%s stage="%s" ' +
-                  'pos_ms=%d target_ts=%d frame_pts=%d elapsed_ms=%.3f seek_ms=%.3f ' +
+                  'pos_ms=%.3f target_ts=%d frame_pts=%d elapsed_ms=%.3f seek_ms=%.3f ' +
                   'read_ms=%.3f decode_ms=%.3f transfer_ms=%.3f convert_ms=%.3f ' +
                   'read_packets=%d video_packets=%d decoded_frames=%d',
                   [Context.FileName, Context.VideoDecoderName,
@@ -355,7 +359,7 @@ begin
 {$IFDEF DEBUG}
     if DECODE_TRACE_ENABLED then
       DecodeTrace(Format(
-        'seek_decode_failed file="%s" pos_ms=%d target_ts=%d read_packets=%d ' +
+        'seek_decode_failed file="%s" pos_ms=%.3f target_ts=%d read_packets=%d ' +
         'video_packets=%d decoded_frames=%d elapsed_ms=%.3f seek_ms=%.3f read_ms=%.3f',
         [Context.FileName, PositionMs, TargetTs, ReadPacketCount, VideoPacketCount, DecodedFrameCount,
          TotalStopwatch.Elapsed.TotalMilliseconds, SeekElapsedMs, ReadElapsedMs]));
